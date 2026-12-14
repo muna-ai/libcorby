@@ -54,11 +54,19 @@ typedef struct cor_work cor_work_t;
 typedef struct cor_lease cor_lease_t;
 typedef struct cor_reclaim cor_reclaim_t;
 
+typedef enum cor_context_mode {
+    COR_CONTEXT_STANDALONE = 0,
+    COR_CONTEXT_PROCESS = 1,
+    COR_CONTEXT_SYSTEM = 2
+} cor_context_mode_t;
+
 typedef struct cor_context_options {
     uint32_t size;
     uint32_t abi_version;
     uint64_t required_features;
-    const char* endpoint;           /* Optional System socket; NULL uses env/process discovery. */
+    const char* endpoint;           /* System only; NULL uses CORBY_ENDPOINT. */
+    cor_context_mode_t mode;        /* Defaults to Process when absent. */
+    uint64_t host_memory_limit_bytes; /* Standalone only; nonzero arena ceiling. */
 } cor_context_options_t;
 
 typedef struct cor_engine_options {
@@ -91,11 +99,20 @@ uint32_t cor_abi_version(void);
 uint64_t cor_features(void);
 
 /*
- * NULL options attaches to the process runtime, or CORBY_ENDPOINT when set.
- * Never starts a runtime. Missing/disconnected runtime returns UNAVAILABLE.
- * The original eight/16-byte option prefixes remain accepted. Endpoint is an
- * appended field, read only when size covers it. Outputs are NULL on failure.
- * Each predictor statically links its PRIVATE client implementation.
+ * PROCESS attaches only to the current process runtime and ignores the environment.
+ * SYSTEM attaches only to endpoint or CORBY_ENDPOINT; absence returns UNAVAILABLE.
+ * STANDALONE creates a private discardable-memory arena without discovery,
+ * scheduling, work leases or supervisor inventory. Its nonzero memory ceiling
+ * includes arena bookkeeping and is rounded down to backing granularity. Children
+ * retain the arena after context destruction. Independent contexts do not share
+ * backing or coordinate their limits. Only discardable-memory/callback features
+ * are supported in this mode.
+ *
+ * NULL options and older option prefixes default to PROCESS. endpoint must be
+ * NULL outside SYSTEM; host_memory_limit_bytes must be zero outside STANDALONE.
+ * Unknown modes or incompatible options return INVALID_ARGUMENT. No mode falls
+ * back to another. Outputs are NULL on failure. Each predictor statically links
+ * its PRIVATE client implementation.
  */
 cor_status_t cor_context_create(
     const cor_context_options_t* options,

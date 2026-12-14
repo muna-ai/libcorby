@@ -37,11 +37,12 @@ struct Allocation {
 inline Result<Allocation>
 allocate(
     const cor_engine_t* engine,
-    const cor_discardable_alloc_options_t& options
+    uint64_t bytes,
+    const cor_discardable_alloc_options_t* options = nullptr
 ) noexcept {
     cor_discardable_ref_t* reference = nullptr;
     cor_discardable_access_t* access = nullptr;
-    const auto status = cor_discardable_alloc(engine, &options, &reference, &access);
+    const auto status = cor_discardable_alloc(engine, bytes, options, &reference, &access);
     return {
         .status = status,
         .value = { .reference = Reference(reference), .access = Access(access) }
@@ -49,15 +50,12 @@ allocate(
 }
 
 inline Result<Context> standalone(uint64_t limit_bytes) noexcept {
-    const cor_standalone_options_t options{
-        .size = sizeof(options),
-        .abi_version = COR_ABI_VERSION,
-        .required_features = COR_FEATURE_DISCARDABLE_MEMORY,
-        .host_memory_limit_bytes = limit_bytes
-    };
-    cor_context_t* raw = nullptr;
-    const auto status = cor_context_create_standalone(&options, &raw);
-    return { .status = status, .value = Context(raw) };
+    return Context::create(
+        COR_FEATURE_DISCARDABLE_MEMORY,
+        COR_CONTEXT_STANDALONE,
+        nullptr,
+        limit_bytes
+    );
 }
 
 } // namespace corby::discardable

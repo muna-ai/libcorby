@@ -8,6 +8,17 @@
 #include "corby/corby.h"
 #include "corby/discardable_memory.h"
 
+/* The original 24-byte geometry prefix is frozen. Optional callback fields
+ * are size-gated and require COR_FEATURE_DISCARDABLE_CALLBACKS. */
+typedef struct cor_discardable_alloc_request_v1 {
+    uint32_t size;
+    uint32_t abi_version;
+    uint64_t bytes;
+    uint64_t alignment;
+    cor_discardable_discard_fn on_discard;
+    void* discard_context;
+} cor_discardable_alloc_request_v1_t;
+
 /* 
  * Immutable append-only dispatch table. Addresses never cross processes.
  */
@@ -129,7 +140,7 @@ typedef struct cor_dispatch_v1 {
     );
     cor_status_t (*discardable_alloc)(
         const cor_engine_t*,
-        const cor_discardable_alloc_options_t*,
+        const cor_discardable_alloc_request_v1_t*,
         cor_discardable_ref_t**,
         cor_discardable_access_t**
     );

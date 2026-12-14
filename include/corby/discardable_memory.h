@@ -32,7 +32,8 @@
  obtained from the access token through `cor_discardable_data`.
  Corby may discard backing only while no access protects it. Later locks either
  protect the existing backing or report a miss; they never recreate lost data.
- Reclamation requires no engine callback. Eviction policy belongs to Corby.
+ Eviction policy belongs to Corby. An optional discard callback reports
+ reclamation after backing becomes unavailable.
 
  Access protects storage lifetime only. Initialization, content synchronization,
  cache readiness, keys and tenant isolation belong to callers. Keep an access
@@ -65,6 +66,16 @@ extern "C" {
  Socket clients do not support this process-local extension.
 */
 #define COR_FEATURE_DISCARDABLE_MEMORY UINT64_C(64)
+
+/*!
+ @defined COR_FEATURE_DISCARDABLE_CALLBACKS
+
+ @abstract Provider supports per-allocation discard notifications.
+
+ @discussion Required when supplying a non-NULL discard callback. Older providers
+ reject callback-bearing allocations rather than silently omitting notifications.
+*/
+#define COR_FEATURE_DISCARDABLE_CALLBACKS UINT64_C(128)
 
 /*!
  @defined COR_LIMIT_EXCEEDED
@@ -117,36 +128,25 @@ typedef struct cor_discardable_ref cor_discardable_ref_t;
 typedef struct cor_discardable_access cor_discardable_access_t;
 
 /*!
- @struct cor_standalone_options
+ @typedef cor_discardable_discard_fn
 
- @abstract Configuration for a standalone discardable-memory context.
+ @abstract Notify the owner that an allocation's backing was reclaimed.
 
- @field size
- Initialize to `sizeof(cor_standalone_options_t)`.
+ @discussion Runs at most once, after invalidation, on the thread causing memory
+ pressure and outside allocator locks. No callback is made for explicit free.
+ Return promptly and do not throw across this C boundary. Calls may be concurrent
+ for distinct allocations. The callback may inspect Corby state, but freeing its
+ own reference returns COR_BUSY until the callback completes.
 
- @field abi_version
- Initialize to `COR_ABI_VERSION`.
-
- @field required_features
- Required capabilities. Only `COR_FEATURE_DISCARDABLE_MEMORY` is supported.
-
- @field host_memory_limit_bytes
- Nonzero ceiling for this context's backing, obtained during creation and rounded
- down to the backing provider's granularity. Includes arena bookkeeping, so not
- all of this capacity is available for payloads. Independent contexts do not
- share an arena or coordinate their combined limits.
+ @param context
+ The allocation's caller-supplied discard_context, including NULL.
 */
-typedef struct cor_standalone_options {
-    uint32_t size;
-    uint32_t abi_version;
-    uint64_t required_features;
-    uint64_t host_memory_limit_bytes;
-} cor_standalone_options_t;
+typedef void (*cor_discardable_discard_fn)(void* context);
 
 /*!
  @struct cor_discardable_alloc_options
 
- @abstract Allocation geometry.
+ @abstract Optional allocation alignment and discard notification.
 
  @field size
  Structure size in bytes. Initialize to `sizeof(cor_discardable_alloc_options_t)`.
@@ -154,18 +154,24 @@ typedef struct cor_standalone_options {
  @field abi_version
  Initialize to `COR_ABI_VERSION`.
 
- @field bytes
- Requested logical size in bytes. Must be nonzero.
-
  @field alignment
- Required alignment of the allocation's base address, in bytes. Must be a nonzero
- power of two.
+ Alignment of the allocation's base address, in bytes. Zero selects alignment
+ suitable for `max_align_t`; a nonzero value must be a power of two.
+
+ @field on_discard
+ Optional callback invoked after Corby reclaims this allocation. Requires provider
+ support for COR_FEATURE_DISCARDABLE_CALLBACKS. Omitted fields default to NULL.
+
+ @field discard_context
+ Passed unchanged to on_discard. Keep it alive until cor_discardable_free
+ succeeds; COR_BUSY leaves the reference and callback context owned by the caller.
 */
 typedef struct cor_discardable_alloc_options {
     uint32_t size;
     uint32_t abi_version;
-    uint64_t bytes;
     uint64_t alignment;
+    cor_discardable_discard_fn on_discard;
+    void* discard_context;
 } cor_discardable_alloc_options_t;
 
 /*!
@@ -219,38 +225,6 @@ typedef struct cor_discardable_memory_stats {
 #pragma endregion
 
 
-#pragma region --Standalone--
-/*!
- @function cor_context_create_standalone
-
- @abstract Create an isolated discardable-memory context without a runtime.
-
- @discussion Explicit opt-in. Does not discover a Corby runtime, read `CORBY_ENDPOINT`,
- publish a provider or coordinate with other contexts. Engines registered here
- support discardable memory, retirement and teardown. Compute scheduling, work
- leases and supervisor inventory are unsupported; unscheduled execution remains
- a consumer policy. Uses the same automatic backing discovery as runtime pools.
- Children retain the context's arena after context destruction.
-
- @param options
- Required capabilities and local backing-memory limit.
-
- @param result
- Required output. Receives an owned context, or NULL on failure.
-
- @returns `COR_OK` if created; `COR_UNSUPPORTED` for unsupported capabilities or
- an incompatible backing provider; `COR_UNAVAILABLE` if GPU initialization fails;
- `COR_OUT_OF_MEMORY` if allocation
- fails; `COR_LIMIT_EXCEEDED` if the limit cannot accommodate arena bookkeeping;
- `COR_INVALID_ARGUMENT` for invalid options or a zero limit.
-*/
-cor_status_t cor_context_create_standalone(
-    const cor_standalone_options_t* options,
-    cor_context_t** result
-);
-#pragma endregion
-
-
 #pragma region --Allocations--
 /*!
  @function cor_discardable_alloc
@@ -268,8 +242,13 @@ cor_status_t cor_context_create_standalone(
  @param engine
  Engine charged for the allocation. Must not be retired.
 
+ @param bytes
+ Requested logical size in bytes. Must be nonzero.
+
  @param options
- Required geometry. Initialize all fields.
+ Optional alignment and discard notification. NULL selects alignment suitable for `max_align_t`.
+ When supplied, initialize `size` and `abi_version`; omitted alignment defaults
+ to zero and omitted callback fields default to NULL.
 
  @param reference
  Required output. Receives an owned weak reference, or NULL on failure.
@@ -284,10 +263,12 @@ cor_status_t cor_context_create_standalone(
  prevent contiguous admission; `COR_LIMIT_EXCEEDED` if the allocation cannot fit even in
  an otherwise empty arena; `COR_OUT_OF_MEMORY` if backing or metadata allocation
  fails; `COR_RETIRED` if the engine is retired; `COR_UNSUPPORTED` if the feature
- is unavailable or disabled; `COR_INVALID_ARGUMENT` for invalid arguments.
+ is unavailable or disabled, including requested callbacks on an older provider;
+ `COR_INVALID_ARGUMENT` for invalid arguments.
 */
 cor_status_t cor_discardable_alloc(
     const cor_engine_t* engine,
+    uint64_t bytes,
     const cor_discardable_alloc_options_t* options,
     cor_discardable_ref_t** reference,
     cor_discardable_access_t** access
@@ -301,7 +282,10 @@ cor_status_t cor_discardable_alloc(
  @discussion Successful release consumes the reference, including an already
  reclaimed reference. Existing accesses remain valid; their backing stays
  charged to the engine until the last access is unlocked. Does not wait for
- those accesses or for GPU work. Synchronize this call against all uses of this
+ those accesses or for GPU work. A pending or executing discard callback returns
+ COR_BUSY without consuming the reference; retry after it completes. Successful
+ free guarantees no callback is running or can subsequently start.
+ Synchronize this call against all uses of this
  reference; accessing a consumed handle is invalid.
 
  @param reference

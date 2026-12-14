@@ -53,9 +53,10 @@ let mut runtime = corby::Runtime::start(corby::RuntimeOptions {
 ```
 
 System scope also permits direct clients in the hosting process. Other workers
-attach using the endpoint in `cor_context_options_t`, the C++ wrapper's second
-`Context::create` argument, or `CORBY_ENDPOINT`. An explicit endpoint takes
-precedence over the environment. The default System endpoint is
+attach with `mode = COR_CONTEXT_SYSTEM`, using an explicit endpoint or
+`CORBY_ENDPOINT`. The C++ wrapper accepts mode as its second `Context::create`
+argument and endpoint as its third. Process mode never reads the environment.
+An explicit endpoint takes precedence over the environment. The default System endpoint is
 `/tmp/corby-<uid>/system.sock`. The application must create any custom parent
 endpoint directory. Existing socket paths are never overwritten automatically.
 One runtime may run per hosting process; independent processes can expose
@@ -95,7 +96,7 @@ The public C API is in [corby.h](include/corby/corby.h). Move-only C++ wrappers
 are in [corby.hpp](include/corby/corby.hpp):
 
 ```cpp
-auto context = corby::Context::create(); // Or create(0, "/run/muna/corby.sock").
+auto context = corby::Context::create(); // Or create(0, COR_CONTEXT_SYSTEM, "/run/muna/corby.sock").
 // Check each Result/status before using its value.
 const std::array<int32_t, 2> devices{ 0, 1 };
 auto engine = context.value.register_engine("my-engine", devices);
@@ -188,7 +189,7 @@ cache keys, tenant isolation and DMA completion. Do not register or unregister
 individual Corby allocations; the arena owns pinning for its entire lifetime.
 Socket clients cannot use these process-local pointers.
 
-`cor_context_create_standalone` explicitly creates an isolated memory-only pool
+`cor_context_create` with `mode = COR_CONTEXT_STANDALONE` explicitly creates an isolated memory-only pool
 using just `Corby::client`. It does not coordinate with other contexts or provide
 compute scheduling, and attach failures never select it automatically.
 See the [design and usage guide](docs/discardable_memory.md) for the complete

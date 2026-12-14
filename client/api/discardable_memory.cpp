@@ -3,6 +3,7 @@
 *   Copyright © 2026 NatML Inc. All rights reserved.
 */
 
+#include <cstddef>
 #include <memory>
 
 #include "api/extensions.hpp"
@@ -14,6 +15,7 @@ extern "C" {
 
 cor_status_t cor_discardable_alloc(
     const cor_engine_t* engine,
+    uint64_t bytes,
     const cor_discardable_alloc_options_t* options,
     cor_discardable_ref_t** reference,
     cor_discardable_access_t** access
@@ -23,13 +25,37 @@ cor_status_t cor_discardable_alloc(
     if (access)
         *access = nullptr;
     return protect([&]() -> cor_status_t {
-        if (!engine || !reference || !access)
+        if (!engine || !bytes || !reference || !access)
             return COR_INVALID_ARGUMENT;
-        uint32_t size;
-        if (const auto status = prefix(options, sizeof(*options), size); status)
-            return status;
+        uint64_t alignment = alignof(std::max_align_t);
+        cor_discardable_discard_fn on_discard = nullptr;
+        void* discard_context = nullptr;
+        if (options) {
+            uint32_t size;
+            if (const auto status = prefix(options, 8, size); status)
+                return status;
+            if (size >= offsetof(cor_discardable_alloc_options_t, alignment) + sizeof(options->alignment) &&
+                options->alignment != 0)
+                alignment = options->alignment;
+            if (size >= offsetof(cor_discardable_alloc_options_t, on_discard) + sizeof(options->on_discard))
+                on_discard = options->on_discard;
+            if (size >= offsetof(cor_discardable_alloc_options_t, discard_context) + sizeof(options->discard_context))
+                discard_context = options->discard_context;
+        }
+        if (alignment & (alignment - 1))
+            return COR_INVALID_ARGUMENT;
+        const cor_discardable_alloc_request_v1_t request{
+            .size = sizeof(request),
+            .abi_version = COR_ABI_VERSION,
+            .bytes = bytes,
+            .alignment = alignment,
+            .on_discard = on_discard,
+            .discard_context = discard_context
+        };
         auto c = engine->client;
         if (!c->api || !COR_HAS(c, engine_discardable_memory_usage, COR_FEATURE_DISCARDABLE_MEMORY))
+            return COR_UNSUPPORTED;
+        if (on_discard && !(c->features & COR_FEATURE_DISCARDABLE_CALLBACKS))
             return COR_UNSUPPORTED;
         auto ref = std::make_unique<cor_discardable_ref>();
         auto token = std::make_unique<cor_discardable_access>();
@@ -37,7 +63,7 @@ cor_status_t cor_discardable_alloc(
         cor_discardable_ref_t* raw_ref = nullptr;
         cor_discardable_access_t* raw_access = nullptr;
         const auto status = c->api->discardable_alloc(
-            native<cor_engine_t>(engine->id), options, &raw_ref, &raw_access
+            native<cor_engine_t>(engine->id), &request, &raw_ref, &raw_access
         );
         if (status)
             return status;

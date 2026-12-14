@@ -35,7 +35,7 @@ template <typename T, typename U> T* cast(U* value) {
 const cor_dispatch_v1_t LOCAL_DISPATCH{
     .size = sizeof(cor_dispatch_v1_t),
     .abi_version = COR_ABI_VERSION,
-    .features = COR_FEATURE_DISCARDABLE_MEMORY,
+    .features = COR_FEATURE_DISCARDABLE_MEMORY | COR_FEATURE_DISCARDABLE_CALLBACKS,
     .context_create = [](
         const cor_context_options_t*,
         cor_context_t** result
@@ -199,7 +199,7 @@ const cor_dispatch_v1_t LOCAL_DISPATCH{
     .lease_release = [](cor_lease_t*) -> cor_status_t { return COR_UNSUPPORTED; },
     .discardable_alloc = [](
         const cor_engine_t* engine,
-        const cor_discardable_alloc_options_t* options,
+        const cor_discardable_alloc_request_v1_t* options,
         cor_discardable_ref_t** reference,
         cor_discardable_access_t** access
     ) -> cor_status_t {
@@ -246,28 +246,26 @@ const cor_dispatch_v1_t LOCAL_DISPATCH{
 
 } // namespace
 
-extern "C" cor_status_t cor_context_create_standalone(
-    const cor_standalone_options_t* options,
+cor_status_t corby::client::create_standalone_context(
+    uint64_t required_features,
+    uint64_t host_memory_limit_bytes,
     cor_context_t** result
 ) {
     return protect([&]() -> cor_status_t {
         if (!result)
             return COR_INVALID_ARGUMENT;
         *result = nullptr;
-        uint32_t size;
-        if (const auto status = prefix(options, sizeof(*options), size); status)
-            return status;
-        if (options->required_features & ~COR_FEATURE_DISCARDABLE_MEMORY)
+        if (required_features & ~(COR_FEATURE_DISCARDABLE_MEMORY | COR_FEATURE_DISCARDABLE_CALLBACKS))
             return COR_UNSUPPORTED;
         auto context = std::make_unique<cor_context>();
         auto local = std::make_unique<LocalContext>();
         auto connection = std::make_shared<Connection>();
         const auto status =
-            cor_memory_pool_create(options->host_memory_limit_bytes, nullptr, &local->pool);
+            cor_memory_pool_create(host_memory_limit_bytes, nullptr, &local->pool);
         if (status)
             return status;
         connection->api = &LOCAL_DISPATCH;
-        connection->features = COR_FEATURE_DISCARDABLE_MEMORY;
+        connection->features = COR_FEATURE_DISCARDABLE_MEMORY | COR_FEATURE_DISCARDABLE_CALLBACKS;
         connection->native = cast<cor_context_t>(local.release());
         context->client = std::move(connection);
         *result = context.release();

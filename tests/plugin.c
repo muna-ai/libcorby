@@ -57,10 +57,9 @@ cor_status_t plugin_alloc(
     const cor_discardable_alloc_options_t options = {
         .size = sizeof(options),
         .abi_version = COR_ABI_VERSION,
-        .bytes = (uint64_t)sysconf(_SC_PAGESIZE) / 2,
         .alignment = 1
     };
-    return cor_discardable_alloc(engine, &options, reference, access);
+    return cor_discardable_alloc(engine, (uint64_t)sysconf(_SC_PAGESIZE) / 2, &options, reference, access);
 }
 
 cor_status_t plugin_lock(

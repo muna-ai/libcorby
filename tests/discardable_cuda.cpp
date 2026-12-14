@@ -82,17 +82,19 @@ struct Domain {
         const cor_context_options_t options{
             .size = sizeof(options),
             .abi_version = COR_ABI_VERSION,
-            .required_features = COR_FEATURE_DISCARDABLE_MEMORY
+            .required_features = COR_FEATURE_DISCARDABLE_MEMORY,
+            .mode = COR_CONTEXT_PROCESS
         };
         check(cor_context_create(&options, &context), "context attach");
 #else
-        const cor_standalone_options_t options{
+        const cor_context_options_t options{
             .size = sizeof(options),
             .abi_version = COR_ABI_VERSION,
             .required_features = COR_FEATURE_DISCARDABLE_MEMORY,
+            .mode = COR_CONTEXT_STANDALONE,
             .host_memory_limit_bytes = limit
         };
-        check(cor_context_create_standalone(&options, &context), "standalone context");
+        check(cor_context_create(&options, &context), "standalone context");
 #endif
     }
 
@@ -213,9 +215,10 @@ corby::Engine register_engine(
 
 corby::discardable::Allocation allocate(
     cor_engine_t* engine,
+    uint64_t bytes,
     const cor_discardable_alloc_options_t& geometry
 ) {
-    auto result = corby::discardable::allocate(engine, geometry);
+    auto result = corby::discardable::allocate(engine, bytes, &geometry);
     check(result.status, "host allocation");
     return std::move(result.value);
 }
@@ -234,18 +237,15 @@ void exercise(
     const cor_discardable_alloc_options_t geometry{
         .size = sizeof(geometry),
         .abi_version = COR_ABI_VERSION,
-        .bytes = bytes,
         .alignment = alignment
     };
     // Leave enough space in the reclaimed source chunk for dlmalloc's temporary
     // over-allocation during aligned admission, even with a fragmented full pool.
-    auto source_geometry = geometry;
-    source_geometry.bytes = 2 * (bytes + alignment + 64);
-    auto source = allocate(producer.get(), source_geometry);
-    auto destination = allocate(consumer.get(), geometry);
+    auto source = allocate(producer.get(), 2 * (bytes + alignment + 64), geometry);
+    auto destination = allocate(consumer.get(), bytes, geometry);
     std::vector<corby::discardable::Allocation> fillers;
     for (;;) {
-        auto extra = corby::discardable::allocate(consumer.get(), geometry);
+        auto extra = corby::discardable::allocate(consumer.get(), bytes, &geometry);
         if (extra.status == COR_BUSY)
             break;
         check(extra.status, "fill remaining arena capacity");
@@ -273,7 +273,7 @@ void exercise(
     require(cor_engine_unregister(producer.get()) == COR_BUSY, "source access must retain engine");
     require(second.value.data() == input, "remaining access must preserve source pointer");
 
-    auto refused = corby::discardable::allocate(consumer.get(), geometry);
+    auto refused = corby::discardable::allocate(consumer.get(), bytes, &geometry);
     require(refused.status == COR_BUSY, "protected DMA backing must prevent eviction");
     require(!refused.value.reference.get() && !refused.value.access.get(), "failed outputs must be NULL");
     cor_discardable_memory_stats_t stats{
@@ -291,7 +291,7 @@ void exercise(
     check(second.value.close(), "release source after DMA");
 
     // Reassign storage without registering or unregistering logical ranges.
-    auto replacement = allocate(consumer.get(), geometry);
+    auto replacement = allocate(consumer.get(), bytes, geometry);
     if (!free_reference_in_flight) {
         auto stale = source.reference.lock();
         require(stale.status == COR_NOT_FOUND && !stale.value.get(), "evicted source must miss");

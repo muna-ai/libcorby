@@ -20,7 +20,7 @@ uint32_t cor_abi_version(void) {
 }
 
 uint64_t cor_features(void) {
-    return 63 | COR_FEATURE_DISCARDABLE_MEMORY;
+    return 63 | COR_FEATURE_DISCARDABLE_MEMORY | COR_FEATURE_DISCARDABLE_CALLBACKS;
 }
 
 cor_status_t cor_context_create(
@@ -33,6 +33,8 @@ cor_status_t cor_context_create(
         *result = nullptr;
         uint64_t required = 0;
         const char* endpoint = nullptr;
+        cor_context_mode_t mode = COR_CONTEXT_PROCESS;
+        uint64_t host_memory_limit_bytes = 0;
         if (options) {
             uint32_t size;
             const auto status = prefix(options, 8, size);
@@ -42,14 +44,27 @@ cor_status_t cor_context_create(
                 required = options->required_features;
             if (size >= offsetof(cor_context_options_t, endpoint) + sizeof(endpoint))
                 endpoint = options->endpoint;
+            if (size >= offsetof(cor_context_options_t, mode) + sizeof(mode))
+                mode = options->mode;
+            if (size >= offsetof(cor_context_options_t, host_memory_limit_bytes) + sizeof(host_memory_limit_bytes))
+                host_memory_limit_bytes = options->host_memory_limit_bytes;
         }
-        if (!endpoint) {
+        if (mode != COR_CONTEXT_PROCESS && mode != COR_CONTEXT_SYSTEM && mode != COR_CONTEXT_STANDALONE)
+            return COR_INVALID_ARGUMENT;
+        if ((endpoint && mode != COR_CONTEXT_SYSTEM) ||
+            (host_memory_limit_bytes && mode != COR_CONTEXT_STANDALONE))
+            return COR_INVALID_ARGUMENT;
+        if (mode == COR_CONTEXT_STANDALONE)
+            return create_standalone_context(required, host_memory_limit_bytes, result);
+        if (mode == COR_CONTEXT_SYSTEM && !endpoint) {
             const auto* env = std::getenv("CORBY_ENDPOINT");
             if (env && *env)
                 endpoint = env;
         }
+        if (mode == COR_CONTEXT_SYSTEM && (!endpoint || !*endpoint))
+            return COR_UNAVAILABLE;
         auto client = std::make_shared<Connection>();
-        if (endpoint) {
+        if (mode == COR_CONTEXT_SYSTEM) {
             client->endpoint = endpoint;
             client->control = connect_socket(endpoint);
             if (client->control < 0)

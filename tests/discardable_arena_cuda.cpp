@@ -85,7 +85,7 @@ struct Test {
         size_t bytes,
         size_t alignment = 64
     ) {
-        const cor_discardable_alloc_options_t options{
+        const cor_discardable_alloc_request_v1_t options{
             .size = sizeof(options), .abi_version = COR_ABI_VERSION,
             .bytes = bytes, .alignment = alignment
         };

@@ -41,27 +41,40 @@ static cor_engine_options_t options(
 }
 
 static int child(const char* endpoint, int output, bool crash) {
+    CHECK(setenv("CORBY_ENDPOINT", "/invalid/corby-mode-test.sock", 1) == 0);
+    cor_context_t* process = nullptr;
+    CHECK(cor_context_create(nullptr, &process) == COR_UNAVAILABLE && !process);
     const cor_context_options_t config{
         .size=sizeof(config),
         .abi_version=1,
         .required_features=15,
-        .endpoint=endpoint
+        .endpoint=endpoint,
+        .mode=COR_CONTEXT_SYSTEM
     };
     auto unsupported=config; unsupported.required_features=UINT64_C(1)<<63;
     cor_context_t* rejected=nullptr;
     CHECK(cor_context_create(&unsupported,&rejected)==COR_UNSUPPORTED && !rejected);
     unsupported.required_features = COR_FEATURE_DISCARDABLE_MEMORY;
     CHECK(cor_context_create(&unsupported,&rejected)==COR_UNSUPPORTED && !rejected);
+    unsupported.required_features = COR_FEATURE_DISCARDABLE_CALLBACKS;
+    CHECK(cor_context_create(&unsupported,&rejected)==COR_UNSUPPORTED && !rejected);
     cor_context_t* context=nullptr; CHECK(cor_context_create(&config,&context)==COR_OK);
+    // Explicit System endpoints override the environment; NULL selects it.
+    CHECK(setenv("CORBY_ENDPOINT", endpoint, 1) == 0);
+    auto environment_config = config;
+    environment_config.endpoint = nullptr;
+    cor_context_t* environment = nullptr;
+    CHECK(cor_context_create(&environment_config, &environment) == COR_OK);
+    CHECK(cor_context_destroy(environment) == COR_OK);
     const int32_t device=crash ? 2 : 0;
     const auto config_engine=options(crash ? "crash" : "worker",&device);
     cor_engine_t* engine=nullptr; CHECK(cor_engine_register(context,&config_engine,&engine)==COR_OK);
     const cor_discardable_alloc_options_t geometry{
-        .size = sizeof(geometry), .abi_version = COR_ABI_VERSION, .bytes = 128, .alignment = 1
+        .size = sizeof(geometry), .abi_version = COR_ABI_VERSION, .alignment = 1
     };
     cor_discardable_ref_t* reference = nullptr;
     cor_discardable_access_t* access = nullptr;
-    CHECK(cor_discardable_alloc(engine, &geometry, &reference, &access) == COR_UNSUPPORTED && !reference && !access);
+    CHECK(cor_discardable_alloc(engine, 128, &geometry, &reference, &access) == COR_UNSUPPORTED && !reference && !access);
     if (!crash) {
         uint32_t needed=0;
         CHECK(cor_context_engine_ids(context,nullptr,0,&needed)==COR_OK);

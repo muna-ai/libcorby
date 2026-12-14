@@ -89,7 +89,7 @@ void close(H& handle) {
 }
 
 int worker(const char* endpoint, int output) {
-    auto context = corby::Context::create(COR_FEATURE_MEMORY_LEASES | COR_FEATURE_ASYNC_LEASES, endpoint);
+    auto context = corby::Context::create(COR_FEATURE_MEMORY_LEASES | COR_FEATURE_ASYNC_LEASES, COR_CONTEXT_SYSTEM, endpoint);
     CHECK(context);
     const int32_t devices[]{0};
     auto engine = context.value.register_engine("worker", devices);
@@ -130,8 +130,9 @@ void run(uint32_t scope) {
     cor_runtime_t* runtime = nullptr;
     CHECK(cor_runtime_start(&options, &runtime) == COR_OK);
     const auto* socket = scope == COR_SCOPE_SYSTEM ? endpoint.c_str() : nullptr;
-    auto context = corby::Context::create(COR_FEATURE_MEMORY_LEASES | COR_FEATURE_ASYNC_LEASES, socket);
-    auto other = corby::Context::create(COR_FEATURE_MEMORY_LEASES, socket);
+    const auto mode = scope == COR_SCOPE_SYSTEM ? COR_CONTEXT_SYSTEM : COR_CONTEXT_PROCESS;
+    auto context = corby::Context::create(COR_FEATURE_MEMORY_LEASES | COR_FEATURE_ASYNC_LEASES, mode, socket);
+    auto other = corby::Context::create(COR_FEATURE_MEMORY_LEASES, mode, socket);
     CHECK(context && other);
     const int32_t devices[]{0};
     auto a = context.value.register_engine("newcomer", devices);

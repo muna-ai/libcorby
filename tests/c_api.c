@@ -6,12 +6,17 @@
 #include <assert.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include "corby/corby.h"
 #include "corby/dispatch.h"
 #include "corby/runtime.h"
 
 #define CHECK(expr) do { if (!(expr)) return __LINE__; } while (0)
+
+_Static_assert(COR_CONTEXT_STANDALONE == 0, "standalone mode ABI");
+_Static_assert(COR_CONTEXT_PROCESS == 1, "process mode ABI");
+_Static_assert(COR_CONTEXT_SYSTEM == 2, "system mode ABI");
 
 /* Freeze original field offsets while allowing new fields after the prefix. */
 _Static_assert(offsetof(cor_engine_options_t, label) == 8, "label ABI");
@@ -26,6 +31,37 @@ _Static_assert(offsetof(cor_memory_progress_t, released_bytes) == 24, "progress 
 int main(void) {
     cor_runtime_t* runtime = NULL;
     CHECK(cor_runtime_start(NULL, &runtime) == COR_OK);
+
+    /* Process must ignore the environment; System must never fall back to it. */
+    CHECK(setenv("CORBY_ENDPOINT", "/invalid/corby-mode-test.sock", 1) == 0);
+    cor_context_options_t mode_options = {
+        .size = sizeof(mode_options), .abi_version = COR_ABI_VERSION,
+        .mode = COR_CONTEXT_PROCESS
+    };
+    cor_context_t* selected = NULL;
+    CHECK(cor_context_create(&mode_options, &selected) == COR_OK);
+    CHECK(cor_context_destroy(selected) == COR_OK);
+    mode_options.mode = COR_CONTEXT_SYSTEM;
+    CHECK(cor_context_create(&mode_options, &selected) == COR_UNAVAILABLE && !selected);
+    CHECK(unsetenv("CORBY_ENDPOINT") == 0);
+    CHECK(cor_context_create(&mode_options, &selected) == COR_UNAVAILABLE && !selected);
+    mode_options.mode = COR_CONTEXT_PROCESS;
+    mode_options.endpoint = "/invalid/corby-mode-test.sock";
+    CHECK(cor_context_create(&mode_options, &selected) == COR_INVALID_ARGUMENT && !selected);
+    mode_options.mode = COR_CONTEXT_STANDALONE;
+    mode_options.host_memory_limit_bytes = 4096;
+    CHECK(cor_context_create(&mode_options, &selected) == COR_INVALID_ARGUMENT && !selected);
+    mode_options.endpoint = NULL;
+    mode_options.mode = COR_CONTEXT_PROCESS;
+    CHECK(cor_context_create(&mode_options, &selected) == COR_INVALID_ARGUMENT && !selected);
+    mode_options.mode = COR_CONTEXT_SYSTEM;
+    CHECK(cor_context_create(&mode_options, &selected) == COR_INVALID_ARGUMENT && !selected);
+    mode_options.host_memory_limit_bytes = 0;
+    mode_options.mode = COR_CONTEXT_STANDALONE;
+    CHECK(cor_context_create(&mode_options, &selected) == COR_INVALID_ARGUMENT && !selected);
+    mode_options.mode = (cor_context_mode_t)99;
+    CHECK(cor_context_create(&mode_options, &selected) == COR_INVALID_ARGUMENT && !selected);
+    CHECK(setenv("CORBY_ENDPOINT", "/invalid/corby-mode-test.sock", 1) == 0);
 
     CHECK(sizeof(cor_status_t) == 4);
     CHECK(cor_abi_version() == COR_ABI_VERSION);
@@ -50,6 +86,7 @@ int main(void) {
     CHECK(cor_engine_register(context, &options.known, &engine) == COR_OK);
     cor_context_t* supervisor = NULL;
     CHECK(cor_context_create(NULL, &supervisor) == COR_OK);
+    CHECK(unsetenv("CORBY_ENDPOINT") == 0);
     uint32_t count = 0;
     CHECK(cor_context_engine_ids(supervisor, NULL, 0, &count) == COR_OK && count == 1);
     uint64_t id = 0;

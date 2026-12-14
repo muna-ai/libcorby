@@ -119,15 +119,17 @@ int main(void) {
     CHECK(cor_runtime_start(&config, &runtime) == COR_OK);
     const cor_context_options_t requirements = {
         .size = sizeof(requirements), .abi_version = COR_ABI_VERSION,
-        .required_features = COR_FEATURE_DISCARDABLE_MEMORY
+        .required_features = COR_FEATURE_DISCARDABLE_MEMORY,
+        .mode = COR_CONTEXT_PROCESS
     };
     CHECK(cor_context_create(&requirements, &context) == COR_OK);
 #else
-    const cor_standalone_options_t config = {
+    const cor_context_options_t config = {
         .size = sizeof(config), .abi_version = COR_ABI_VERSION,
-        .required_features = COR_FEATURE_DISCARDABLE_MEMORY, .host_memory_limit_bytes = limit
+        .required_features = COR_FEATURE_DISCARDABLE_MEMORY, .mode = COR_CONTEXT_STANDALONE,
+        .host_memory_limit_bytes = limit
     };
-    CHECK(cor_context_create_standalone(&config, &context) == COR_OK);
+    CHECK(cor_context_create(&config, &context) == COR_OK);
 #endif
     CorCudaContext after = NULL;
     CHECK(!driver.core.context_get(&after) && after == ranks[count - 1].context);
@@ -139,9 +141,9 @@ int main(void) {
     CHECK(cor_engine_register(context, &registration, &producer) == COR_OK);
     CHECK(cor_engine_register(context, &registration, &consumer) == COR_OK);
     const cor_discardable_alloc_options_t geometry = {
-        .size = sizeof(geometry), .abi_version = COR_ABI_VERSION, .bytes = BYTES, .alignment = 64
+        .size = sizeof(geometry), .abi_version = COR_ABI_VERSION, .alignment = 64
     };
-    CHECK(cor_discardable_alloc(producer, &geometry, &source_ref, &source_access) == COR_OK);
+    CHECK(cor_discardable_alloc(producer, BYTES, &geometry, &source_ref, &source_access) == COR_OK);
     expected = malloc(BYTES);
     CHECK(expected);
     for (size_t i = 0; i < BYTES; ++i)
@@ -152,7 +154,7 @@ int main(void) {
     CHECK(flags & COR_GPU_HOST_PORTABLE);
     for (int32_t i = 0; i < count; ++i) {
         Rank* rank = &ranks[i];
-        CHECK(cor_discardable_alloc(consumer, &geometry, &rank->reference, &rank->access) == COR_OK);
+        CHECK(cor_discardable_alloc(consumer, BYTES, &geometry, &rank->reference, &rank->access) == COR_OK);
         CHECK(cor_discardable_lock(source_ref, &rank->source_access) == COR_OK);
         CHECK(!driver.core.context_set(rank->context));
         CHECK(!driver.stream_create(&rank->stream, 1)); /* Non-blocking CUDA stream. */
@@ -177,9 +179,7 @@ int main(void) {
         CHECK(cor_discardable_unlock(rank->access) == COR_OK);
         rank->access = NULL;
     }
-    cor_discardable_alloc_options_t joined = geometry;
-    joined.bytes = (uint64_t)(count + 1) * BYTES;
-    CHECK(cor_discardable_alloc(consumer, &joined, &joined_ref, &joined_access) == COR_OK);
+    CHECK(cor_discardable_alloc(consumer, (uint64_t)(count + 1) * BYTES, &geometry, &joined_ref, &joined_access) == COR_OK);
     CHECK(!driver.host_flags(&flags, cor_discardable_data(joined_access)));
     CHECK(flags & COR_GPU_HOST_PORTABLE);
     CHECK(cor_discardable_free(joined_ref) == COR_OK);

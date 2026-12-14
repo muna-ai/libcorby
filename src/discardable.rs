@@ -11,6 +11,7 @@ use std::ffi::c_void;
 use std::ptr::{self, NonNull};
 use std::sync::Arc;
 
+// Frozen provider-request prefix; C reads size-gated callback fields after it.
 #[repr(C)]
 pub struct Options {
     size: u32,

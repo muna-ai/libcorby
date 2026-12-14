@@ -66,14 +66,41 @@ static cor_discardable_memory_stats_t snapshot(cor_memory_pool_t* pool) {
     return result;
 }
 
+static void count_discard(void* opaque) {
+    ++*(uint32_t*)opaque;
+}
+
+static int legacy_allocation_prefix(cor_memory_pool_t* pool, cor_memory_owner_t* owner) {
+    uint32_t calls = 0;
+    const cor_discardable_alloc_request_v1_t options = {
+        .size = offsetof(cor_discardable_alloc_request_v1_t, on_discard),
+        .abi_version = COR_ABI_VERSION,
+        .bytes = snapshot(pool).free_bytes * 3 / 8,
+        .alignment = 1,
+        /* Bytes after the old prefix must not be read, even if nonzero. */
+        .on_discard = count_discard, .discard_context = &calls
+    };
+    cor_memory_ref_t *a = NULL, *b = NULL, *c = NULL;
+    cor_memory_access_t *ta = NULL, *tb = NULL, *tc = NULL;
+    CHECK(cor_memory_alloc(owner, &options, &a, &ta) == COR_OK);
+    CHECK(cor_memory_unlock(ta) == COR_OK);
+    CHECK(cor_memory_alloc(owner, &options, &b, &tb) == COR_OK);
+    CHECK(cor_memory_alloc(owner, &options, &c, &tc) == COR_OK);
+    CHECK(cor_memory_lock(a, &ta) == COR_NOT_FOUND && calls == 0);
+    CHECK(cor_memory_free(a) == COR_OK);
+    CHECK(cor_memory_free(b) == COR_OK && cor_memory_unlock(tb) == COR_OK);
+    CHECK(cor_memory_free(c) == COR_OK && cor_memory_unlock(tc) == COR_OK);
+    return 0;
+}
+
 static int fragmentation(
     cor_memory_pool_t* pool,
     cor_memory_owner_t* owner
 ) {
-    const cor_discardable_alloc_options_t small = {
+    const cor_discardable_alloc_request_v1_t small = {
         .size = sizeof(small), .abi_version = COR_ABI_VERSION, .bytes = 4096, .alignment = 64
     };
-    cor_discardable_alloc_options_t large = small;
+    cor_discardable_alloc_request_v1_t large = small;
     large.bytes = 8192;
     cor_memory_ref_t* refs[32] = {0};
     cor_memory_access_t* accesses[32] = {0};
@@ -129,7 +156,7 @@ int main(void) {
     CHECK(cor_memory_owner_create(pool, &a) == COR_OK);
     CHECK(cor_memory_owner_create(pool, &b) == COR_OK);
     CHECK(cor_memory_pool_destroy(pool) == COR_BUSY);
-    const cor_discardable_alloc_options_t options = {
+    const cor_discardable_alloc_request_v1_t options = {
         .size = sizeof(options), .abi_version = COR_ABI_VERSION, .bytes = 24576, .alignment = 64
     };
     cor_memory_ref_t *ra = NULL, *rb = NULL, *rc = NULL;
@@ -157,7 +184,7 @@ int main(void) {
     CHECK(cor_memory_unlock(ta) == COR_OK);
     CHECK(cor_memory_alloc(b, &options, &rb, &tb) == COR_OK);
     CHECK(cor_memory_unlock(tb) == COR_OK);
-    cor_discardable_alloc_options_t impossible = options;
+    cor_discardable_alloc_request_v1_t impossible = options;
     impossible.bytes = CAPACITY;
     CHECK(cor_memory_alloc(a, &impossible, &rc, &tc) == COR_LIMIT_EXCEEDED && !rc && !tc);
     CHECK(cor_memory_lock(rb, &tb) == COR_OK && cor_memory_unlock(tb) == COR_OK);
@@ -176,6 +203,7 @@ int main(void) {
     CHECK(cor_memory_unlock(ta) == COR_OK && cor_memory_unlock(tc) == COR_OK);
     CHECK(cor_memory_free(ra) == COR_OK && cor_memory_free(rb) == COR_OK && cor_memory_free(rc) == COR_OK);
     CHECK(fragmentation(pool, a) == 0);
+    CHECK(legacy_allocation_prefix(pool, a) == 0);
     CHECK(backing.allocations == 1 && !backing.releases);
     CHECK(snapshot(pool).free_bytes == initial.free_bytes);
 
@@ -185,7 +213,7 @@ int main(void) {
     } small = {.size = 16, .abi = COR_ABI_VERSION, .sentinel = UINT64_MAX};
     CHECK(cor_memory_stats(pool, (cor_discardable_memory_stats_t*)&small) == COR_OK);
     CHECK(small.size == sizeof(stats) && small.limit == CAPACITY + 31 && small.sentinel == UINT64_MAX);
-    cor_discardable_alloc_options_t invalid = options;
+    cor_discardable_alloc_request_v1_t invalid = options;
     invalid.alignment = 3;
     CHECK(cor_memory_alloc(a, &invalid, &ra, &ta) == COR_INVALID_ARGUMENT && !ra && !ta);
     invalid = options;

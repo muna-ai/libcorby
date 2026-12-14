@@ -148,7 +148,7 @@ void benchmark() {
     check(cudaSetDevice(0), "select GPU");
     check(cudaFree(nullptr), "CUDA initialization");
     PageablePool memory(BYTES + 65536);
-    const cor_discardable_alloc_options_t geometry{
+    const cor_discardable_alloc_request_v1_t geometry{
         .size = sizeof(geometry),
         .abi_version = COR_ABI_VERSION,
         .bytes = BYTES,

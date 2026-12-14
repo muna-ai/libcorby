@@ -191,8 +191,11 @@ static int exercise(bool cuda) {
     CHECK(fake.allocation_context == (CorCudaContext)(cuda ? &primary_context : &caller_context));
     cor_memory_owner_t *a = NULL, *b = NULL;
     CHECK(cor_memory_owner_create(pool, &a) == COR_OK && cor_memory_owner_create(pool, &b) == COR_OK);
-    const cor_discardable_alloc_options_t geometry = {
-        .size = sizeof(geometry), .abi_version = COR_ABI_VERSION, .bytes = 32768, .alignment = 64
+    const cor_discardable_alloc_request_v1_t geometry = {
+        .size = sizeof(geometry),
+        .abi_version = COR_ABI_VERSION,
+        .bytes = 32768,
+        .alignment = 64
     };
     cor_memory_ref_t *ra = NULL, *rb = NULL;
     cor_memory_access_t *ta = NULL, *tb = NULL;

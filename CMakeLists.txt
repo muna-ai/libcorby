@@ -107,7 +107,8 @@ if(CORBY_BUILD_RUNTIME)
             memory/arena.c memory/arena.h memory/backend.c memory/backend.h memory/gpu_abi.h
             memory/discardable.c memory/native.c memory/discardable.h
             third_party/dlmalloc/malloc.c
-            include/corby/corby.h include/corby/discardable_memory.h VERBATIM
+            include/corby/corby.h include/corby/discardable_memory.h
+            include/corby/dispatch.h VERBATIM
     )
     add_custom_target(corby_runtime_build ALL DEPENDS "${CORBY_LIBRARY}")
     add_library(corby_runtime SHARED IMPORTED GLOBAL)

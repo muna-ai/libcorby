@@ -34,7 +34,8 @@ pub const CAP_COOPERATIVE: u64 = 1;
 pub const TENANCY_DEDICATED: u32 = 1;
 pub const CAP_MEMORY_RECLAIM: u64 = 2;
 const FEATURE_DISCARDABLE_MEMORY: u64 = 64;
-pub const FEATURES: u64 = 0x3f | FEATURE_DISCARDABLE_MEMORY;
+const FEATURE_DISCARDABLE_CALLBACKS: u64 = 128;
+pub const FEATURES: u64 = 0x3f | FEATURE_DISCARDABLE_MEMORY | FEATURE_DISCARDABLE_CALLBACKS;
 
 #[repr(i32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -326,7 +327,8 @@ pub unsafe extern "C" fn cor_context_create(
         let coordinator = runtime::active_coordinator().ok_or(Status::Unavailable)?;
         if !options.is_null() && unsafe { prefix(options, 8)? } >= CONTEXT_FEATURES_END {
             let required = unsafe { ptr::addr_of!((*options).required_features).read_unaligned() };
-            if required & FEATURE_DISCARDABLE_MEMORY != 0 && coordinator.host_memory.is_none() {
+            if required & (FEATURE_DISCARDABLE_MEMORY | FEATURE_DISCARDABLE_CALLBACKS) != 0
+                && coordinator.host_memory.is_none() {
                 return Err(Status::Unsupported);
             }
         }

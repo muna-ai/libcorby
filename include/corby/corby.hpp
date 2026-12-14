@@ -192,13 +192,17 @@ public:
     using Handle::Handle;
     static Result<Context> create(
         uint64_t required_features = 0,
-        const char* endpoint = nullptr
+        cor_context_mode_t mode = COR_CONTEXT_PROCESS,
+        const char* endpoint = nullptr,
+        uint64_t host_memory_limit_bytes = 0
     ) noexcept {
         const cor_context_options_t options{
             .size = sizeof(cor_context_options_t),
             .abi_version = COR_ABI_VERSION,
             .required_features = required_features,
-            .endpoint = endpoint
+            .endpoint = endpoint,
+            .mode = mode,
+            .host_memory_limit_bytes = host_memory_limit_bytes
         };
         cor_context_t* raw = nullptr;
         const auto status = cor_context_create(&options, &raw);

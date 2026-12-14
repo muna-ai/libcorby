@@ -5,7 +5,7 @@
 
 #pragma once
 
-#include "corby/discardable_memory.h"
+#include "corby/dispatch.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -48,7 +48,7 @@ cor_status_t cor_memory_owner_idle(cor_memory_owner_t* owner);
 cor_status_t cor_memory_owner_retire(cor_memory_owner_t* owner);
 cor_status_t cor_memory_alloc(
     cor_memory_owner_t* owner,
-    const cor_discardable_alloc_options_t* options,
+    const cor_discardable_alloc_request_v1_t* options,
     cor_memory_ref_t** reference,
     cor_memory_access_t** access
 );

@@ -21,7 +21,7 @@ public:
         check(cor_memory_pool_create(limit, &backend, &pool_));
     }
 
-    void allocate(const cor_discardable_alloc_options_t& geometry) {
+    void allocate(const cor_discardable_alloc_request_v1_t& geometry) {
         check(cor_memory_owner_create(pool_, &owner_));
         check(cor_memory_alloc(owner_, &geometry, &reference_, &access_));
     }

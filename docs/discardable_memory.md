@@ -2,8 +2,27 @@
 
 Corby owns bounded, reclaimable host backing. Engines keep cache
 indexes and weak references; Corby owns admission, protection and eviction.
-There are no cache keys, reclaim callbacks, GPU events or GPU SDK types
-in this API. The public contract is [discardable_memory.h](../include/corby/discardable_memory.h).
+There are no cache keys, GPU events or GPU SDK types in this API.
+Optional per-allocation discard callbacks report reclamation without controlling it. The public contract is [discardable_memory.h](../include/corby/discardable_memory.h).
+
+## Discard callbacks
+
+Set `on_discard` and `discard_context` in allocation options to receive one
+notification if Corby evicts the allocation. Providers must advertise
+`COR_FEATURE_DISCARDABLE_CALLBACKS`; requesting a callback on an older provider
+returns `COR_UNSUPPORTED`. Null options and older options prefixes disable callbacks.
+
+Backing is invalidated and can be reused before notification. Callbacks run on the
+allocating thread, outside allocator locks, and must return promptly without
+throwing across the C ABI. Distinct allocations can notify concurrently. Explicit
+free, including final unlock after free, does not notify. Notification still runs
+if a pressure allocation ultimately fails after evicting other allocations.
+
+Keep callback state alive until `cor_discardable_free` succeeds. Free returns
+`COR_BUSY` while notification is pending or running, including free from inside
+that allocation's callback. Retry after notification completes. A successful free
+fences all future callbacks. A callback may query or allocate through Corby, but
+must not wait for an operation that needs its own callback to finish.
 
 ## Runtime-backed and standalone contexts
 
@@ -18,14 +37,19 @@ arena rejects that requirement. System-scope clients in the hosting process
 can use native dispatch; remote socket clients cannot use this pointer API.
 
 A consumer that elects to run without a runtime calls
-`cor_context_create_standalone` with a nonzero limit. This needs only
-`Corby::client`, no Rust build, runtime, endpoint or runtime discovery. Backing discovery is automatic in both modes. Each context owns
+`cor_context_create` with `mode = COR_CONTEXT_STANDALONE` and a nonzero
+`host_memory_limit_bytes`. This needs only `Corby::client`, no Rust build,
+runtime, endpoint or runtime discovery. Backing discovery is automatic in both
+modes. Each context owns
 an isolated pool; combined limits are not coordinated. Standalone registrations
 support allocation, retirement, metadata and teardown, but not work/compute
 leases or supervisor inventory. The consumer chooses unscheduled execution
 explicitly. Failure to attach never triggers an automatic fallback.
 
 ## Lifetime and use
+
+Allocation size is a required argument. Pass NULL options for default alignment
+suitable for `max_align_t`; supplied options with zero alignment use the same default.
 
 Allocation atomically grants a weak reference and the first protected access.
 Every successful lock grants another distinct access; lock does not copy bytes
@@ -36,12 +60,11 @@ freed. Never recreate backing behind an old identity.
 cor_discardable_alloc_options_t options = {
     .size = sizeof(options),
     .abi_version = COR_ABI_VERSION,
-    .bytes = block_bytes,
     .alignment = 64
 };
 cor_discardable_ref_t* reference = NULL;
 cor_discardable_access_t* access = NULL;
-cor_status_t status = cor_discardable_alloc(engine, &options, &reference, &access);
+cor_status_t status = cor_discardable_alloc(engine, block_bytes, &options, &reference, &access);
 if (status != COR_OK)
     return status;
 void* data = cor_discardable_data(access);
@@ -135,6 +158,7 @@ is called once at pool creation and once at successful teardown, never on
 logical free, eviction, splitting, coalescing or cross-engine reassignment.
 
 No engine callback, scheduler lease or compute weight controls memory admission.
+Discard notifications report the result after the allocator mutex is released.
 Protected pressure or fragmentation returns `COR_BUSY` without waiting for users
 or GPU completion; mutex acquisition and external handle allocation can block.
 A request that cannot fit into an empty arena, including alignment and allocator

@@ -333,7 +333,7 @@ void shared_reassignment(Resources& resources) {
     require(cor_memory_pool_create(BYTES + 65536, &backend, &shared.pool) == COR_OK, "shared pool");
     require(cor_memory_owner_create(shared.pool, &shared.owner_a) == COR_OK, "owner A");
     require(cor_memory_owner_create(shared.pool, &shared.owner_b) == COR_OK, "owner B");
-    const cor_discardable_alloc_options_t geometry{
+    const cor_discardable_alloc_request_v1_t geometry{
         .size = sizeof(geometry),
         .abi_version = COR_ABI_VERSION,
         .bytes = BYTES,
@@ -385,7 +385,7 @@ void benchmark() {
     check(cudaSetDevice(0), "select GPU");
     check(cudaFree(nullptr), "CUDA initialization");
     PageablePool memory(BYTES + 65536);
-    const cor_discardable_alloc_options_t geometry{
+    const cor_discardable_alloc_request_v1_t geometry{
         .size = sizeof(geometry),
         .abi_version = COR_ABI_VERSION,
         .bytes = BYTES,

@@ -18,6 +18,16 @@ capability/reserved bits or ABI majors fail closed. Snapshot writes never exceed
 the caller's size, and report the runtime's known size. Callers reinitialize
 size before reusing an older short snapshot buffer.
 
+Context modes are Standalone (0), Process (1), and System (2). A zero-initialized
+mode field selects Standalone; its backing limit must be nonzero.
+The mode and standalone backing limit are appended fields; missing fields default
+to Process and zero. Process discovery never consults `CORBY_ENDPOINT`; only
+System mode uses an endpoint or that environment variable. The client selects
+transport locally and sends the frozen 16-byte feature prefix to the native
+provider, so provider dispatch layout and existing runtimes do not change.
+Standalone is private memory-only creation through the same public function,
+not a fallback after failed attachment.
+
 `dispatch.h` is an immutable native C table shared only within one process.
 Its original required prefix ends at lease_release; optional entries may be
 appended, never reordered. New stubs must preserve that minimum and negotiate
@@ -110,6 +120,13 @@ feature out and reject clients requiring it. The runtime's appended
 `host_memory_limit_bytes` option defaults to zero for old option prefixes,
 disabling the arena. Requiring the feature against a disabled arena fails.
 The frozen compute prefix and existing memory-lease slots retain their offsets.
+The public allocation function takes bytes separately and accepts NULL options.
+The static client normalizes these into a provider request with the original
+24-byte geometry prefix, preserving the dispatch-slot ABI. Optional callback and
+context fields follow that prefix and are read only when covered by size. Feature
+bit 128 (`COR_FEATURE_DISCARDABLE_CALLBACKS`) gates their use; older providers
+reject callback requests at the client boundary. Both native-only feature bits
+are masked out of socket handshakes.
 
 Each allocation has one owned weak reference and independently owned access
 tokens. Consuming one token does not release another token's protection.

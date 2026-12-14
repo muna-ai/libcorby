@@ -41,6 +41,10 @@ struct cor_memory_ref {
     size_t charge;
     uint64_t accesses;
     bool owned;
+    bool callback_pending;
+    cor_discardable_discard_fn on_discard;
+    void* discard_context;
+    cor_memory_ref_t* next_callback;
     cor_memory_ref_t* previous_lru;
     cor_memory_ref_t* next_lru;
 };
@@ -101,6 +105,21 @@ static cor_status_t discard(
     ref->data = NULL;
     ref->charge = 0;
     return COR_OK;
+}
+
+/* The pending flag retains each weak identity until its callback returns.
+ * Free reports BUSY rather than blocking on engine code or allocator reentry. */
+static void notify_discarded(cor_memory_pool_t* pool, cor_memory_ref_t* pending) {
+    while (pending) {
+        cor_memory_ref_t* next = pending->next_callback;
+        pending->on_discard(pending->discard_context);
+        pthread_mutex_lock(&pool->mutex);
+        pending->next_callback = NULL;
+        pending->callback_pending = false;
+        pthread_mutex_unlock(&pool->mutex);
+        /* A concurrent successful free may now have destroyed this identity. */
+        pending = next;
+    }
 }
 
 cor_status_t cor_memory_pool_create(
@@ -238,7 +257,7 @@ cor_status_t cor_memory_owner_destroy(cor_memory_owner_t* owner) {
 
 cor_status_t cor_memory_alloc(
     cor_memory_owner_t* owner,
-    const cor_discardable_alloc_options_t* options,
+    const cor_discardable_alloc_request_v1_t* options,
     cor_memory_ref_t** reference,
     cor_memory_access_t** access
 ) {
@@ -248,7 +267,7 @@ cor_status_t cor_memory_alloc(
         *access = NULL;
     if (!owner || !options || !reference || !access)
         return COR_INVALID_ARGUMENT;
-    if (options->size < sizeof(*options))
+    if (options->size < offsetof(cor_discardable_alloc_request_v1_t, on_discard))
         return COR_INVALID_ARGUMENT;
     if (options->abi_version != COR_ABI_VERSION)
         return COR_UNSUPPORTED;
@@ -267,6 +286,12 @@ cor_status_t cor_memory_alloc(
         free(token);
         return COR_OUT_OF_MEMORY;
     }
+    if (options->size >= offsetof(cor_discardable_alloc_request_v1_t, on_discard) + sizeof(options->on_discard))
+        ref->on_discard = options->on_discard;
+    if (options->size >= offsetof(cor_discardable_alloc_request_v1_t, discard_context) + sizeof(options->discard_context))
+        ref->discard_context = options->discard_context;
+    cor_memory_ref_t* pending = NULL;
+    cor_memory_ref_t** pending_tail = &pending;
     pthread_mutex_lock(&pool->mutex);
     cor_status_t status = owner->retired ? COR_RETIRED : COR_OK;
     if (!status) {
@@ -279,8 +304,14 @@ cor_status_t cor_memory_alloc(
         );
     }
     while (status == COR_BUSY && pool->lru_first) {
-        status = discard(pool, pool->lru_first);
+        cor_memory_ref_t* victim = pool->lru_first;
+        status = discard(pool, victim);
         if (!status) {
+            if (victim->on_discard) {
+                victim->callback_pending = true;
+                *pending_tail = victim;
+                pending_tail = &victim->next_callback;
+            }
             status = cor_arena_allocate(
                 pool->arena,
                 (size_t)bytes,
@@ -306,6 +337,7 @@ cor_status_t cor_memory_alloc(
         *access = token;
     }
     pthread_mutex_unlock(&pool->mutex);
+    notify_discarded(pool, pending);
     if (status) {
         free(ref);
         free(token);
@@ -352,6 +384,10 @@ cor_status_t cor_memory_free(cor_memory_ref_t* ref) {
         return COR_OK;
     cor_memory_pool_t* pool = ref->owner->pool;
     pthread_mutex_lock(&pool->mutex);
+    if (ref->callback_pending) {
+        pthread_mutex_unlock(&pool->mutex);
+        return COR_BUSY;
+    }
     if (!ref->accesses) {
         cor_status_t status = discard(pool, ref);
         if (status) {

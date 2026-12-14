@@ -45,6 +45,7 @@ fn main() {
     println!("cargo:rerun-if-changed=memory/gpu_abi.h");
     println!("cargo:rerun-if-changed=third_party/dlmalloc/malloc.c");
     println!("cargo:rerun-if-changed=include/corby/discardable_memory.h");
+    println!("cargo:rerun-if-changed=include/corby/dispatch.h");
     println!("cargo:rerun-if-changed=include/corby/corby.h");
     println!("cargo:rerun-if-env-changed=CC");
     println!("cargo:rerun-if-env-changed=AR");
