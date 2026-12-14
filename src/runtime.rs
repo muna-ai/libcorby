@@ -30,6 +30,8 @@ pub enum RuntimeScope {
 pub struct RuntimeOptions {
     pub scope: RuntimeScope,
     pub endpoint: Option<PathBuf>,
+    /// Ceiling for allocated discardable host backing; zero disables the arena.
+    pub host_memory_limit_bytes: u64,
 }
 
 impl Inner {
@@ -123,6 +125,12 @@ impl Runtime {
         if active.is_some() {
             return Err(Status::Conflict.into());
         }
+        let mut coordinator = Coordinator::default();
+        if options.host_memory_limit_bytes != 0 {
+            coordinator.host_memory = Some(crate::discardable::Pool::new(
+                options.host_memory_limit_bytes,
+            )?);
+        }
         let directory = private_directory()?;
         let path = directory.join(format!("process-{}.provider", std::process::id()));
         if fs::symlink_metadata(&path).is_ok_and(|m| !m.is_file() || m.uid() != unsafe { getuid() })
@@ -175,7 +183,7 @@ impl Runtime {
             .and_then(|p| fs::symlink_metadata(p).ok())
             .map(|m| (m.dev(), m.ino()));
         let inner = Arc::new(Inner {
-            coordinator: Arc::new(Coordinator::default()),
+            coordinator: Arc::new(coordinator),
             stopping: AtomicBool::new(false),
             accepting: AtomicBool::new(true),
             sessions: Default::default(),
@@ -260,6 +268,7 @@ pub struct RuntimeCOptions {
     scope: u32,
     reserved: u32,
     endpoint: *const c_char,
+    host_memory_limit_bytes: u64,
 }
 pub struct RuntimeHandle(Runtime);
 
@@ -296,6 +305,13 @@ pub unsafe extern "C" fn cor_runtime_start(
                     ));
                 }
             }
+        }
+        if !options.is_null()
+            && unsafe { prefix(options, 16)? }
+                >= std::mem::offset_of!(RuntimeCOptions, host_memory_limit_bytes) + 8
+        {
+            config.host_memory_limit_bytes =
+                unsafe { std::ptr::addr_of!((*options).host_memory_limit_bytes).read_unaligned() };
         }
         let runtime = Runtime::start(config).map_err(|e| e.0)?;
         unsafe { result.write(Box::into_raw(Box::new(RuntimeHandle(runtime)))) };

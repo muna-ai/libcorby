@@ -93,10 +93,21 @@ impl Coordinator {
         self.shared.changed.notify_all();
     }
     pub fn retire(&self) -> Result<(), Status> {
+        // Retained engines must outlive the state guard: their Drop takes it too.
+        let mut engines = Vec::new();
         let mut state = self.lock()?;
         state.stopping = true;
         for e in state.entries.values_mut() {
             e.retiring = true;
+            if let Some(engine) = e.engine.upgrade() {
+                engines.push(engine);
+            }
+        }
+        drop(state);
+        for engine in engines {
+            if let Some(owner) = &engine.discardable {
+                owner.retire()?;
+            }
         }
         self.notify();
         Ok(())
@@ -156,6 +167,7 @@ impl Coordinator {
             id,
             memory_handler: Callback::default(),
             reclaims: 0.into(),
+            discardable: self.host_memory.as_ref().map(|p| p.owner()).transpose()?,
         });
         state.entries.insert(
             id,

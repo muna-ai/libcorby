@@ -348,6 +348,7 @@ fn explicit_runtime_lifecycle_and_scope_validation() {
     let mut system = Runtime::start(RuntimeOptions {
         scope: RuntimeScope::System,
         endpoint: Some(endpoint.clone()),
+        ..Default::default()
     })
     .unwrap();
     assert_eq!(system.endpoint(), Some(endpoint.as_path()));

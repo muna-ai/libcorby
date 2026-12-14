@@ -9,7 +9,7 @@
 mod extensions;
 use crate::runtime::Inner;
 use crate::scheduler::{Engine, Lease, Reclaim, Work};
-use crate::{EngineStats, Status, FEATURES};
+use crate::{EngineStats, Status, FEATURES, FEATURE_DISCARDABLE_MEMORY};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::os::fd::AsRawFd;
@@ -501,7 +501,7 @@ fn connection(inner: Arc<Inner>, mut stream: UnixStream) -> std::io::Result<()> 
     if opcode == 0 {
         let mut d = Decoder::new(&body);
         let features = d.u64().map_err(|_| std::io::ErrorKind::InvalidData)?;
-        if d.finish().is_err() || features & !FEATURES != 0 {
+        if d.finish().is_err() || features & !(FEATURES & !FEATURE_DISCARDABLE_MEMORY) != 0 {
             return reply(&mut stream, 0, Err(Status::Unsupported));
         }
         if !inner.accepting.load(Ordering::Acquire) {
@@ -524,7 +524,7 @@ fn connection(inner: Arc<Inner>, mut stream: UnixStream) -> std::io::Result<()> 
             .map_err(|_| std::io::ErrorKind::Other)?
             .insert(token, session.clone());
         let mut out = Vec::new();
-        put64(&mut out, FEATURES);
+        put64(&mut out, FEATURES & !FEATURE_DISCARDABLE_MEMORY);
         out.extend(token);
         reply(&mut stream, 0, Ok(out))?;
         let mut push = stream.try_clone()?;

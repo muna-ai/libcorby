@@ -3,6 +3,8 @@
 Corby coordinates cooperative execution across engines sharing physical devices.
 A **Rust runtime** owns all scheduling state. Each predictor statically links a
 small **C++ client**, which discovers the runtime and forwards the `cor_*` C API.
+The runtime also owns shared [discardable host memory](docs/discardable_memory.md);
+an explicit memory-only standalone context works without a runtime.
 Neither the client build nor predictor compilation requires Rust. Function and
 predictor-loading infrastructure have no role in runtime initialization.
 
@@ -46,6 +48,7 @@ For clients in other processes on the same machine:
 let mut runtime = corby::Runtime::start(corby::RuntimeOptions {
     scope: corby::RuntimeScope::System,
     endpoint: Some("/run/muna/corby.sock".into()),
+    ..Default::default()
 })?;
 ```
 
@@ -113,6 +116,8 @@ cmake --build build-host --parallel
 ctest --test-dir build-host --output-on-failure
 ```
 
+The Rust runtime also compiles the private C11 discardable allocator with `CC`
+and `AR` (defaulting to `cc` and `ar`); it does not require a C++ compiler.
 No external Rust or C++ packages are needed. Rust 1.82+, CMake 3.20+ and C11/C++20
 compilers are supported requirements. Current platform support is Linux/macOS.
 
@@ -163,6 +168,32 @@ C++ and safe Rust frontends expose both resource domains.
 See [memory coordination](docs/memory.md) for API examples, acknowledgement
 semantics, callback ownership and the allocation lifecycle.
 
+## Discardable host memory
+
+Set `RuntimeOptions::host_memory_limit_bytes` (or the appended C runtime option)
+to enable a fixed host arena. Corby automatically uses portable pinned memory
+on CUDA/HIP systems and pageable mappings on CPU-only systems. GPU libraries
+are loaded at runtime, without GPU SDK headers or link-time dependencies. There
+is no backend configuration option. The arena is obtained
+once and suballocated with dlmalloc; free/eviction reuses storage without
+releasing backing. The default zero disables it. Native clients require `COR_FEATURE_DISCARDABLE_MEMORY` and use
+[discardable_memory.h](include/corby/discardable_memory.h); move-only C++ wrappers
+are in [discardable_memory.hpp](include/corby/discardable_memory.hpp).
+
+Allocation returns a weak reference and its first access token. Unprotected
+allocations may be evicted in LRU order; `lock` either protects existing contents
+or permanently misses. Access tokens keep backing alive even after reference
+release. Corby tracks backing lifetime and byte charges; engines own readiness,
+cache keys, tenant isolation and DMA completion. Do not register or unregister
+individual Corby allocations; the arena owns pinning for its entire lifetime.
+Socket clients cannot use these process-local pointers.
+
+`cor_context_create_standalone` explicitly creates an isolated memory-only pool
+using just `Corby::client`. It does not coordinate with other contexts or provide
+compute scheduling, and attach failures never select it automatically.
+See the [design and usage guide](docs/discardable_memory.md) for the complete
+ownership, accounting and backing contract. Streams remain deferred.
+
 ## Shutdown and failures
 
 Call `runtime.shutdown()` after engines finish. It first stops admission and
@@ -205,6 +236,14 @@ push notifications, synchronous release ordering and crash quarantine.
 Memory tests cover native and socket clients, including an exec'd C++ worker,
 partial reclamation, resource independence and async completion. Rust
 tests cover the scheduler, runtime lifecycle and bounded message decoding.
+Discardable-memory tests cover LRU eviction across independent static client DSOs,
+allocation/lock races, concurrent readers, access/reference/context lifetimes,
+retirement, accounting, ABI prefixes and backing-allocation/release failures.
+The standalone tests also run with `CORBY_BUILD_RUNTIME=OFF`.
+Optional `CORBY_BUILD_CUDA_TESTS=ON` adds real CUDA automatic-backing and DMA
+checks without adding CUDA dependencies to the client or runtime targets. Run
+`modal run tools/discardable_cuda_modal.py` for the Linux H100 gate. See the
+[GPU qualification report](docs/discardable_memory_cuda.md) for results and limits.
 Socket tests need local Unix-socket binding and process spawning permissions.
 These are CPU tests; real GPU drain/TP-barrier validation remains with engines.
 

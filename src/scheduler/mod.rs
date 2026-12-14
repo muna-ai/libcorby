@@ -283,12 +283,14 @@ struct Shared {
     changed: Condvar,
 }
 pub(crate) struct Coordinator {
+    pub host_memory: Option<Arc<crate::discardable::Pool>>,
     shared: Arc<Shared>,
     worker: OnceLock<JoinHandle<()>>,
 }
 impl Default for Coordinator {
     fn default() -> Self {
         Self {
+            host_memory: None,
             shared: Arc::new(Shared::default()),
             worker: OnceLock::new(),
         }
@@ -299,6 +301,7 @@ pub(crate) struct Engine {
     pub coordinator: Arc<Coordinator>,
     pub id: u64,
     pub memory_handler: Callback<Arc<Reclaim>>,
+    pub discardable: Option<crate::discardable::Owner>,
     reclaims: std::sync::atomic::AtomicUsize,
 }
 pub(crate) struct Work {

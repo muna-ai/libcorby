@@ -41,6 +41,10 @@ impl Engine {
         if entry.works != 0 || self.reclaims.load(std::sync::atomic::Ordering::Acquire) != 0 {
             return Err(Status::Busy);
         }
+        if let Some(owner) = &self.discardable {
+            owner.idle()?;
+            owner.retire()?;
+        }
         entry.closing = true;
         entry.retiring = true;
         drop(state);
@@ -55,6 +59,9 @@ impl Engine {
             .get_mut(&self.id)
             .ok_or(Status::Internal)?
             .retiring = true;
+        if let Some(owner) = &self.discardable {
+            owner.retire()?;
+        }
         self.coordinator.notify();
         Ok(())
     }

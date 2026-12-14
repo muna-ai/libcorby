@@ -41,3 +41,8 @@ struct cor_lease : corby::client::Handle {
 };
 
 struct cor_reclaim : corby::client::Handle {};
+
+struct cor_discardable_ref : corby::client::Handle {};
+struct cor_discardable_access : corby::client::Handle {
+    void* data = nullptr;
+};

@@ -1,8 +1,9 @@
 # Compatibility boundaries
 
 The stable predictor contract is the `cor_*` C API. Predictors statically link
-`Corby::client`; hosts start a Rust `Runtime` independently. A client contains
-transport and local handles, never scheduling state or policy. Updating the
+`Corby::client`; hosts start a Rust `Runtime` independently. A runtime-backed client contains
+transport and local handles, never scheduling state or policy. An explicitly
+created standalone context owns only an isolated discardable-memory arena. Updating the
 host updates scheduling for existing compatible predictors after host restart.
 Live replacement of a provider with outstanding objects is unsupported.
 
@@ -100,3 +101,34 @@ executing callback makes consuming release busy. All callbacks execute outside
 scheduler locks and must return promptly. Reclamation recipients own opaque
 tickets until completion even after requester cancellation; round IDs and
 participant sets remain private. See [memory coordination](memory.md).
+
+## Discardable host memory
+
+Feature bit 64 and seven appended dispatch slots add the reference/access API
+in `discardable_memory.h`. They are native-only: socket handshakes mask the
+feature out and reject clients requiring it. The runtime's appended
+`host_memory_limit_bytes` option defaults to zero for old option prefixes,
+disabling the arena. Requiring the feature against a disabled arena fails.
+The frozen compute prefix and existing memory-lease slots retain their offsets.
+
+Each allocation has one owned weak reference and independently owned access
+tokens. Consuming one token does not release another token's protection.
+Freeing a weak reference never invalidates outstanding accesses; they also retain
+the engine registration and pool. Successful engine unregister requires every
+reference and access to be consumed, including references whose backing was
+evicted. Context release does not invalidate child handles.
+
+Allocation reports `COR_LIMIT_EXCEEDED` (12) for impossible geometry under the
+configured ceiling and `COR_OUT_OF_MEMORY` (13) for backing/bookkeeping failures.
+Both outputs are NULL on allocation failure; a failed lock outputs NULL.
+DMA must finish before the protecting token is consumed. Backing is selected
+automatically at pool creation: portable pinned CUDA/HIP memory, or native mmap
+without usable GPU hardware. Readiness, tenant isolation and cache indexing
+remain consumer duties; individual arena ranges must not be registered or
+unregistered by consumers. GPU libraries are runtime-loaded, with no public
+backend selector, dispatch slot change or ABI version bump. Accounting measures
+allocator charges rather than driver overhead or OS RSS.
+
+The explicit standalone factory is exported by the static client and bypasses
+runtime discovery; backing discovery is identical to runtime pools. It advertises only discardable memory and rejects work/compute leases
+and supervisor inventory. It never becomes an implicit attach fallback.

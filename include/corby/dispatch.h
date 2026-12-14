@@ -6,6 +6,7 @@
 #pragma once
 #include <stddef.h>
 #include "corby/corby.h"
+#include "corby/discardable_memory.h"
 
 /* 
  * Immutable append-only dispatch table. Addresses never cross processes.
@@ -126,6 +127,18 @@ typedef struct cor_dispatch_v1 {
         cor_status_t,
         const cor_memory_release_report_t*
     );
+    cor_status_t (*discardable_alloc)(
+        const cor_engine_t*,
+        const cor_discardable_alloc_options_t*,
+        cor_discardable_ref_t**,
+        cor_discardable_access_t**
+    );
+    cor_status_t (*discardable_free)(cor_discardable_ref_t*);
+    cor_status_t (*discardable_lock)(const cor_discardable_ref_t*, cor_discardable_access_t**);
+    void* (*discardable_data)(const cor_discardable_access_t*);
+    cor_status_t (*discardable_unlock)(cor_discardable_access_t*);
+    cor_status_t (*context_discardable_memory_stats)(const cor_context_t*, cor_discardable_memory_stats_t*);
+    cor_status_t (*engine_discardable_memory_usage)(const cor_engine_t*, uint64_t*, uint64_t*);
 } cor_dispatch_v1_t;
 
 /* Freeze this original prefix even when optional entries are appended. */

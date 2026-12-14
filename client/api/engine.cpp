@@ -3,6 +3,7 @@
 *   Copyright © 2026 NatML Inc. All rights reserved.
 */
 
+#include <memory>
 #include <utility>
 
 #include "api/handles.hpp"
@@ -33,6 +34,8 @@ cor_status_t cor_engine_register(
             options->device_count > 4096)
             return COR_INVALID_ARGUMENT;
         auto c = context->client;
+        auto engine = std::make_unique<cor_engine>();
+        engine->client = c;
         uint64_t id = 0;
         if (c->api) {
             cor_engine_t* pointer = nullptr;
@@ -53,7 +56,8 @@ cor_status_t cor_engine_register(
         }
         if (status)
             return status;
-        *result = new cor_engine{{c, id}};
+        engine->id = id;
+        *result = engine.release();
         return COR_OK;
     });
 }

@@ -4,6 +4,7 @@ project(Corby VERSION 0.1.0 LANGUAGES C CXX)
 # Config
 option(CORBY_BUILD_RUNTIME "Build the optional Rust host runtime" OFF)
 option(CORBY_BUILD_TESTS "Build client and interoperability tests" ON)
+option(CORBY_BUILD_CUDA_TESTS "Build optional CUDA host-registration and DMA tests" OFF)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -14,6 +15,12 @@ endif()
 
 # Define the client library
 add_library(corby_client STATIC
+    memory/arena.c
+    memory/backend.c
+    memory/discardable.c
+    memory/native.c
+    client/api/discardable_memory.cpp
+    client/api/standalone.cpp
     client/api/callbacks.cpp
     client/api/extensions.cpp
     client/api/memory.cpp
@@ -38,10 +45,11 @@ set_target_properties(
     VISIBILITY_INLINES_HIDDEN YES
     EXPORT_NAME client
 )
-target_compile_features(corby_client PUBLIC cxx_std_20)
+target_compile_features(corby_client PUBLIC c_std_11 cxx_std_20)
 target_include_directories(
     corby_client PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/client"
+    "${CMAKE_CURRENT_SOURCE_DIR}"
     PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
@@ -49,6 +57,7 @@ target_include_directories(
 target_link_libraries(
     corby_client PUBLIC 
     Threads::Threads
+    ${CMAKE_DL_LIBS}
 )
 
 # Install rules
@@ -82,6 +91,8 @@ install(
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Corby
 )
 
+install(FILES third_party/dlmalloc/LICENSE DESTINATION "${CMAKE_INSTALL_DATADIR}/corby/licenses/dlmalloc")
+
 # Runtime
 if(CORBY_BUILD_RUNTIME)
     find_program(CARGO_EXECUTABLE cargo REQUIRED)
@@ -92,7 +103,11 @@ if(CORBY_BUILD_RUNTIME)
         COMMAND "${CARGO_EXECUTABLE}" build --release --offline --locked
             --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml"
             --target-dir "${CMAKE_CURRENT_BINARY_DIR}/cargo"
-        DEPENDS ${CORBY_RUST_SOURCES} Cargo.toml Cargo.lock build.rs VERBATIM
+        DEPENDS ${CORBY_RUST_SOURCES} Cargo.toml Cargo.lock build.rs
+            memory/arena.c memory/arena.h memory/backend.c memory/backend.h memory/gpu_abi.h
+            memory/discardable.c memory/native.c memory/discardable.h
+            third_party/dlmalloc/malloc.c
+            include/corby/corby.h include/corby/discardable_memory.h VERBATIM
     )
     add_custom_target(corby_runtime_build ALL DEPENDS "${CORBY_LIBRARY}")
     add_library(corby_runtime SHARED IMPORTED GLOBAL)
@@ -120,10 +135,64 @@ endif()
 # Tests
 if(CORBY_BUILD_TESTS)
     enable_testing()
+    if(CORBY_BUILD_CUDA_TESTS)
+        find_package(CUDAToolkit REQUIRED)
+        add_executable(corby_discardable_arena_cuda_test tests/discardable_arena_cuda.cpp)
+        target_include_directories(corby_discardable_arena_cuda_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+        target_link_libraries(corby_discardable_arena_cuda_test PRIVATE Corby::client CUDA::cudart)
+        add_test(NAME discardable_arena_cuda COMMAND corby_discardable_arena_cuda_test)
+        set_tests_properties(discardable_arena_cuda PROPERTIES TIMEOUT 120 LABELS "cuda;discardable")
+        find_package(OpenMP REQUIRED COMPONENTS CXX)
+        add_executable(corby_discardable_staging_bench tests/discardable_staging_bench.cpp)
+        target_link_libraries(corby_discardable_staging_bench PRIVATE Corby::client CUDA::cudart OpenMP::OpenMP_CXX)
+        add_executable(corby_discardable_cuda_bench tests/discardable_cuda_bench.cpp)
+        target_link_libraries(corby_discardable_cuda_bench PRIVATE Corby::client CUDA::cudart)
+        add_executable(corby_discardable_cuda_standalone_test tests/discardable_cuda.cpp)
+        target_link_libraries(corby_discardable_cuda_standalone_test PRIVATE Corby::client CUDA::cudart)
+        add_test(NAME discardable_cuda_standalone COMMAND corby_discardable_cuda_standalone_test)
+        set_tests_properties(discardable_cuda_standalone PROPERTIES TIMEOUT 120 LABELS "cuda;discardable")
+        if(CORBY_BUILD_RUNTIME)
+            add_executable(corby_discardable_cuda_runtime_test tests/discardable_cuda.cpp)
+            target_compile_definitions(corby_discardable_cuda_runtime_test PRIVATE CORBY_TEST_RUNTIME=1)
+            target_link_libraries(corby_discardable_cuda_runtime_test PRIVATE Corby::client Corby::runtime CUDA::cudart)
+            add_test(NAME discardable_cuda_runtime COMMAND corby_discardable_cuda_runtime_test)
+            set_tests_properties(discardable_cuda_runtime PROPERTIES TIMEOUT 120 LABELS "cuda;discardable")
+        endif()
+    endif()
+    add_executable(corby_discardable_dynamic_standalone_test tests/discardable_dynamic.c)
+    target_include_directories(corby_discardable_dynamic_standalone_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(corby_discardable_dynamic_standalone_test PRIVATE Corby::client)
+    add_test(NAME discardable_dynamic_standalone COMMAND corby_discardable_dynamic_standalone_test)
+    set_tests_properties(discardable_dynamic_standalone PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+    add_executable(corby_backend_test tests/backend.c)
+    target_include_directories(corby_backend_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(corby_backend_test PRIVATE Corby::client)
+    add_test(NAME memory_backend COMMAND corby_backend_test)
+    add_executable(corby_arena_test tests/arena.c)
+    target_include_directories(corby_arena_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(corby_arena_test PRIVATE Corby::client)
+    add_test(NAME arena COMMAND corby_arena_test)
+    add_executable(corby_discardable_core_test tests/discardable_core.c)
+    target_include_directories(corby_discardable_core_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(corby_discardable_core_test PRIVATE Corby::client)
+    add_test(NAME discardable_core COMMAND corby_discardable_core_test)
+    add_executable(corby_discardable_standalone_test tests/discardable.cpp)
+    target_link_libraries(corby_discardable_standalone_test PRIVATE Corby::client)
+    add_test(NAME discardable_standalone COMMAND corby_discardable_standalone_test)
     add_executable(corby_client_only_test tests/client_only.cpp)
     target_link_libraries(corby_client_only_test PRIVATE Corby::client)
     add_test(NAME client_without_runtime COMMAND corby_client_only_test)
     if(CORBY_BUILD_RUNTIME)
+        add_executable(corby_discardable_dynamic_runtime_test tests/discardable_dynamic.c)
+        target_include_directories(corby_discardable_dynamic_runtime_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+        target_compile_definitions(corby_discardable_dynamic_runtime_test PRIVATE CORBY_TEST_RUNTIME=1)
+        target_link_libraries(corby_discardable_dynamic_runtime_test PRIVATE Corby::client Corby::runtime)
+        add_test(NAME discardable_dynamic_runtime COMMAND corby_discardable_dynamic_runtime_test)
+        set_tests_properties(discardable_dynamic_runtime PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+        add_executable(corby_discardable_runtime_test tests/discardable.cpp)
+        target_compile_definitions(corby_discardable_runtime_test PRIVATE CORBY_TEST_RUNTIME=1)
+        target_link_libraries(corby_discardable_runtime_test PRIVATE Corby::client Corby::runtime)
+        add_test(NAME discardable_runtime COMMAND corby_discardable_runtime_test)
         foreach(test IN ITEMS c_api cpp_api)
             if(test STREQUAL "c_api")
                 set(source tests/c_api.c)

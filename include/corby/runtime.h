@@ -20,6 +20,10 @@ typedef struct cor_runtime_options {
     uint32_t scope;
     uint32_t reserved;
     const char* endpoint;
+    /* Host arena backing ceiling. Zero disables discardable memory. Old prefixes
+     * retain that default. The fixed arena is acquired at startup and never exceeds
+     * this limit. GPU systems automatically use portable pinned backing. */
+    uint64_t host_memory_limit_bytes;
 } cor_runtime_options_t;
 
 /* 

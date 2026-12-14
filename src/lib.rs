@@ -5,6 +5,7 @@
 
 #![allow(clippy::missing_safety_doc)] // The installed C header defines pointer contracts.
 
+mod discardable;
 mod extensions;
 mod frontend;
 pub use extensions::*;
@@ -32,7 +33,8 @@ pub const ABI_VERSION: u32 = 1;
 pub const CAP_COOPERATIVE: u64 = 1;
 pub const TENANCY_DEDICATED: u32 = 1;
 pub const CAP_MEMORY_RECLAIM: u64 = 2;
-pub const FEATURES: u64 = 0x3f; // groups, dedicated demand, cancellation, fairness, memory, async
+const FEATURE_DISCARDABLE_MEMORY: u64 = 64;
+pub const FEATURES: u64 = 0x3f | FEATURE_DISCARDABLE_MEMORY;
 
 #[repr(i32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +51,8 @@ pub enum Status {
     NotFound = 9,
     Unavailable = 10,
     Pending = 11,
+    LimitExceeded = 12,
+    OutOfMemory = 13,
 }
 
 #[repr(C)]
@@ -320,6 +324,12 @@ pub unsafe extern "C" fn cor_context_create(
             }
         }
         let coordinator = runtime::active_coordinator().ok_or(Status::Unavailable)?;
+        if !options.is_null() && unsafe { prefix(options, 8)? } >= CONTEXT_FEATURES_END {
+            let required = unsafe { ptr::addr_of!((*options).required_features).read_unaligned() };
+            if required & FEATURE_DISCARDABLE_MEMORY != 0 && coordinator.host_memory.is_none() {
+                return Err(Status::Unsupported);
+            }
+        }
         unsafe { result.write(Box::into_raw(Box::new(ContextHandle(coordinator)))) };
         Ok(())
     })
@@ -564,6 +574,21 @@ pub(crate) struct Dispatch {
     ) -> i32,
     pub reclaim_complete:
         unsafe extern "C" fn(*mut ReclaimHandle, i32, *const ReleaseReport) -> i32,
+    pub discardable_alloc: unsafe extern "C" fn(
+        *const EngineHandle,
+        *const discardable::Options,
+        *mut *mut discardable::Reference,
+        *mut *mut discardable::Access,
+    ) -> i32,
+    pub discardable_free: unsafe extern "C" fn(*mut discardable::Reference) -> i32,
+    pub discardable_lock:
+        unsafe extern "C" fn(*const discardable::Reference, *mut *mut discardable::Access) -> i32,
+    pub discardable_data: unsafe extern "C" fn(*const discardable::Access) -> *mut std::ffi::c_void,
+    pub discardable_unlock: unsafe extern "C" fn(*mut discardable::Access) -> i32,
+    pub context_discardable_memory_stats:
+        unsafe extern "C" fn(*const ContextHandle, *mut discardable::Stats) -> i32,
+    pub engine_discardable_memory_usage:
+        unsafe extern "C" fn(*const EngineHandle, *mut u64, *mut u64) -> i32,
 }
 pub(crate) static DISPATCH: Dispatch = Dispatch {
     size: std::mem::size_of::<Dispatch>() as u32,
@@ -596,4 +621,11 @@ pub(crate) static DISPATCH: Dispatch = Dispatch {
     lease_reclaim_memory: cor_lease_reclaim_memory,
     reclaim_requirements: cor_reclaim_requirements,
     reclaim_complete: cor_reclaim_complete,
+    discardable_alloc: discardable::alloc,
+    discardable_free: discardable::free,
+    discardable_lock: discardable::lock,
+    discardable_data: discardable::data,
+    discardable_unlock: discardable::unlock,
+    context_discardable_memory_stats: discardable::stats,
+    engine_discardable_memory_usage: discardable::usage,
 };

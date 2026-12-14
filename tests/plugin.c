@@ -3,7 +3,10 @@
 *   Copyright © 2026 NatML Inc. All rights reserved.
 */
 
+#include <unistd.h>
+
 #include "corby/corby.h"
+#include "corby/discardable_memory.h"
 
 /* Two independently dlopened clients each open their own context. */
 cor_status_t plugin_register(cor_engine_t** result) {
@@ -44,4 +47,33 @@ cor_status_t plugin_end(cor_work_t* work) {
 
 cor_status_t plugin_unregister(cor_engine_t* engine) {
     return cor_engine_unregister(engine);
+}
+
+cor_status_t plugin_alloc(
+    cor_engine_t* engine,
+    cor_discardable_ref_t** reference,
+    cor_discardable_access_t** access
+) {
+    const cor_discardable_alloc_options_t options = {
+        .size = sizeof(options),
+        .abi_version = COR_ABI_VERSION,
+        .bytes = (uint64_t)sysconf(_SC_PAGESIZE) / 2,
+        .alignment = 1
+    };
+    return cor_discardable_alloc(engine, &options, reference, access);
+}
+
+cor_status_t plugin_lock(
+    cor_discardable_ref_t* reference,
+    cor_discardable_access_t** access
+) {
+    return cor_discardable_lock(reference, access);
+}
+
+cor_status_t plugin_unlock(cor_discardable_access_t* access) {
+    return cor_discardable_unlock(access);
+}
+
+cor_status_t plugin_free(cor_discardable_ref_t* reference) {
+    return cor_discardable_free(reference);
 }

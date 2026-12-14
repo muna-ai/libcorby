@@ -20,7 +20,7 @@ uint32_t cor_abi_version(void) {
 }
 
 uint64_t cor_features(void) {
-    return 63;
+    return 63 | COR_FEATURE_DISCARDABLE_MEMORY;
 }
 
 cor_status_t cor_context_create(

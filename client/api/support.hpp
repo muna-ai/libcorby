@@ -5,9 +5,10 @@
 
 #pragma once
 
+#include <new>
 #include <stdexcept>
 
-#include "corby/corby.h"
+#include "corby/discardable_memory.h"
 #include "transport/protocol.hpp"
 
 namespace corby::client {
@@ -16,6 +17,8 @@ template <typename F>
 cor_status_t protect(F&& f) noexcept {
     try {
         return f();
+    } catch (const std::bad_alloc&) {
+        return COR_OUT_OF_MEMORY;
     } catch (const std::invalid_argument&) {
         return COR_INVALID_ARGUMENT;
     } catch (...) {
